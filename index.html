@@ -293,6 +293,549 @@ const splitY=s=>[...new Set(String(s||"").split(/[・･、,，\/／\s　]+/).ma
 const overlap=(a,b)=>a.some(y=>b.includes(y));
 const byName=b=>b==="friend"?state.names.friend:state.names.owner;
 const canEdit=i=>auth.role==="owner"||(!!auth.role&&i.by===auth.role);
+const creator=i=>i.by==="friend"?"friend":"owner";
+const noteOf=(i,r)=>(r==="friend"?i.noteFriend:i.noteOwner)||(r===creator(i)?i.kanjiNote:"")||"";
+
+function stars(n,kind){n=n||0;const read=kind==="read";if(read&&!n)return '<span class="none">—</span>';let h="";for(let i=1;i<=5;i++)h+=i<=n?"★":'<span class="off">★</span>';return '<span class="stars'+(read?' read':'')+'" aria-label="'+(read?'読める度':'好き度')+n+'">'+h+'</span>'}
+function rates(i){return '<div class="rates"><span class="rl">読める度</span>'+stars(i.readability,"read")+'</div>'}
+function masu(k){return '<div class="masu" aria-hidden="true">'+chars(k).map(c=>'<span>'+esc(c)+'</span>').join("")+'</div>'}
+function bymark(i){return '<span class="bymark'+(i.by==="friend"?' friend':'')+'">'+esc(byName(i.by))+'</span>'}
+function toast(t){const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,2400)}
+
+/* ---------- 通信 ---------- */
+async function api(body){
+  const r=await fetch(API,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body)});
+  const j=await r.json();
+  if(!j.ok){const e=new Error(j.error||"error");e.code=j.error;throw e}
+  return j}
+async function load(){
+  try{
+    const r=await fetch(API,{cache:"no-store"});const j=await r.json();
+    state.items=j.items||[];if(j.names)state.names=j.names;state.error=false;
+  }catch(e){state.error=true}
+  state.loaded=true;render()}
+
+/* ---------- 描画 ---------- */
+function allTags(){const s=new Set(DEFAULT_TAGS);state.items.forEach(i=>(i.tags||[]).forEach(t=>s.add(t)));return [...s]}
+function usedTags(){const m=new Map();state.items.forEach(i=>(i.tags||[]).forEach(t=>m.set(t,(m.get(t)||0)+1)));return m}
+
+function filtered(){
+  const q=state.q.trim();const qy=normY(q);
+  let a=state.items.filter(i=>{
+    if(state.gender!=="all"&&i.gender!==state.gender)return false;
+    if(state.by!=="all"&&(i.by||"owner")!==state.by)return false;
+    if(state.tag&&!(i.tags||[]).includes(state.tag))return false;
+    if(state.kanji&&!chars(i.kanji).includes(state.kanji))return false;
+    if(q){const hay=[i.kanji,yStr(i),i.source,noteOf(i,"owner"),noteOf(i,"friend"),(i.tags||[]).join(" ")].join(" ");
+      if(!hay.includes(q)&&!(qy&&ys(i).some(y=>y.includes(qy))))return false}
+    return true});
+  const by={
+    new:(x,y)=>(y.createdAt||0)-(x.createdAt||0),
+    old:(x,y)=>(x.createdAt||0)-(y.createdAt||0),
+    yomi:(x,y)=>normY(x.yomi).localeCompare(normY(y.yomi),"ja"),
+    hard:(x,y)=>(x.readability||9)-(y.readability||9)||(y.createdAt||0)-(x.createdAt||0),
+    easy:(x,y)=>(y.readability||0)-(x.readability||0)||(y.createdAt||0)-(x.createdAt||0),
+    len:(x,y)=>chars(x.kanji).length-chars(y.kanji).length||normY(x.yomi).localeCompare(normY(y.yomi),"ja")};
+  return a.sort(by[state.sort])}
+
+function renderHeader(){
+  $("#count").textContent=state.loaded?state.items.length+"件":"";
+  $("#by-owner").textContent=state.names.owner;$("#by-friend").textContent=state.names.friend;
+  const w=$("#who");
+  if(auth.role){w.innerHTML='<span class="who"><b>'+esc(byName(auth.role))+'</b>として編集中<button class="linkbtn" id="logout">終了</button></span>';
+    $("#logout").onclick=()=>{auth={key:null,role:null};try{localStorage.removeItem("onamae-key")}catch(e){}render();toast("編集を終了しました")}}
+  else w.innerHTML="";
+}
+
+function renderTagbar(){
+  const m=usedTags();let h="";
+  if(state.kanji)h+='<button class="chip active-filter" data-clear="kanji">「'+esc(state.kanji)+'」を含む<span class="x">×</span></button>';
+  [...m.entries()].sort((a,b)=>b[1]-a[1]).forEach(([t,n])=>{
+    h+='<button class="chip" data-tag="'+esc(t)+'" aria-pressed="'+(state.tag===t)+'">'+esc(t)+' '+n+'</button>'});
+  $("#tagbar").innerHTML=h}
+
+function renderList(){
+  const a=filtered();const box=$("#list");
+  $("#notices").innerHTML=state.error?'<div class="notice">名前の一覧を読み込めませんでした。通信状況を確かめて、ページを再読み込みしてください。</div>':'';
+  if(!state.loaded){box.innerHTML='<div class="empty">読み込み中…</div>';return}
+  if(state.error){box.innerHTML="";return}
+  if(!state.items.length){box.innerHTML='<div class="empty"><b>まだ名前がありません</b>右上の「＋ 名前を登録」から追加できます。</div>';return}
+  if(!a.length){box.innerHTML='<div class="empty"><b>該当する名前がありません</b>検索語や絞り込みを外すと全件が表示されます。</div>';return}
+  if(state.view==="cards"){
+    box.innerHTML='<div class="grid">'+a.map(i=>
+      '<button class="card" data-id="'+esc(i.id)+'">'+
+        '<div class="card-head"><div><div class="yomi">'+esc(yStr(i))+'</div>'+masu(i.kanji)+'</div>'+
+        '<div class="marks">'+(GLABEL[i.gender]?'<span class="gmark">'+GLABEL[i.gender]+'</span>':'')+'</div></div>'+
+        rates(i)+
+        ((i.tags||[]).length?'<div class="tagrow">'+i.tags.map(t=>'<span class="tag">'+esc(t)+'</span>').join("")+'</div>':'')+
+        (noteOf(i,creator(i))?'<div class="card-memo">'+esc(noteOf(i,creator(i)))+'</div>':'')+
+      '</button>').join("")+'</div>'
+  }else{
+    box.innerHTML='<div class="tablewrap"><table><thead><tr><th>名前</th><th>読み</th><th>性別</th><th>読める度</th><th>タグ</th></tr></thead><tbody>'+
+      a.map(i=>'<tr class="row" data-id="'+esc(i.id)+'" tabindex="0"><td class="nm">'+esc(i.kanji)+'</td><td>'+esc(yStr(i))+'</td><td>'+(GLABEL[i.gender]||"—")+'</td><td>'+stars(i.readability,"read")+'</td><td><div class="tagrow">'+(i.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join("")+'</div></td></tr>').join("")+
+      '</tbody></table></div>'}
+}
+
+function renderKanji(){
+  const m=new Map();
+  state.items.forEach(i=>new Set(chars(i.kanji).filter(isKanji)).forEach(c=>m.set(c,(m.get(c)||0)+1)));
+  const arr=[...m.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],"ja"));
+  $("#kgrid").innerHTML=arr.length?arr.map(([c,n])=>'<button class="kcell" data-k="'+esc(c)+'"><b>'+esc(c)+'</b><small>'+n+'件</small></button>').join(""):'<div class="empty" style="grid-column:1/-1">名前が登録されると、ここに漢字が並びます。</div>'}
+
+function renderYomi(){
+  const m=new Map();
+  state.items.forEach(i=>ys(i).forEach(y=>{if(!m.has(y))m.set(y,[]);m.get(y).push(i)}));
+  const arr=[...m.entries()].sort((a,b)=>a[0].localeCompare(b[0],"ja"));
+  $("#ylist").innerHTML=arr.length?arr.map(([y,list])=>'<div class="yrow'+(list.length>1?' multi':'')+'"><span class="y">'+esc(y)+'</span><div class="ks">'+list.map(i=>'<button data-id="'+esc(i.id)+'">'+esc(i.kanji)+'</button>').join("")+'</div>'+(list.length>1?'<span class="badge">'+list.length+'通りの表記</span>':'')+'</div>').join(""):'<div class="empty">名前が登録されると、ここに読みごとの一覧ができます。</div>'}
+
+function render(){renderHeader();renderTagbar();renderList();if(state.tab==="kanji")renderKanji();if(state.tab==="yomi")renderYomi()}
+
+/* ---------- シート ---------- */
+function openSheet(html){const o=$("#overlay");o.innerHTML='<div class="sheet" role="dialog" aria-modal="true">'+html+'</div>';o.hidden=false;document.body.style.overflow="hidden";o.querySelectorAll("[data-close]").forEach(b=>b.onclick=closeSheet)}
+function closeSheet(){const o=$("#overlay");o.hidden=true;o.innerHTML="";document.body.style.overflow=""}
+$("#overlay").addEventListener("click",e=>{if(e.target.id==="overlay")closeSheet()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#overlay").hidden)closeSheet()});
+
+function openKey(then){
+  openSheet('<h2><button class="btn ghost" data-close>← 閉じる</button><span>合言葉を入れる</span></h2>'+
+    '<form id="kf" novalidate><div class="field"><label for="f-key">合言葉</label><input type="password" id="f-key" autocomplete="current-password"><span class="hint">名前の登録や編集には合言葉が必要です。見るだけなら要りません。</span></div>'+
+    '<div class="err" id="k-err"></div><div class="actions"><button type="submit" class="btn primary" id="k-go">入る</button></div></form>');
+  setTimeout(()=>$("#f-key").focus(),50);
+  $("#kf").addEventListener("submit",async e=>{
+    e.preventDefault();const key=$("#f-key").value.trim();if(!key)return;
+    const b=$("#k-go");b.disabled=true;$("#k-err").textContent="";
+    try{const j=await api({action:"whoami",key});auth={key,role:j.role};if(j.names)state.names=j.names;
+      try{localStorage.setItem("onamae-key",key)}catch(e){}
+      closeSheet();render();toast(byName(j.role)+"として入りました");if(then)then()}
+    catch(err){b.disabled=false;$("#k-err").textContent=err.code==="bad_key"?"合言葉が違います。":"通信できませんでした。少し待ってもう一度試してください。"}
+  })}
+
+function openDetail(id){
+  const i=state.items.find(x=>x.id===id);if(!i)return;
+  const same=state.items.filter(x=>x.id!==i.id&&overlap(ys(x),ys(i)));
+  const ks=chars(i.kanji).filter(isKanji);
+  openSheet(
+    '<h2><button class="btn ghost" data-close>← 閉じる</button></h2>'+
+    '<div class="detail-name"><div class="yomi" style="font-size:.95rem">'+esc(yStr(i))+'</div>'+masu(i.kanji)+'</div>'+
+    '<dl class="dl">'+
+      '<dt>登録した人</dt><dd>'+bymark(i)+'</dd>'+
+      '<dt>性別</dt><dd>'+({f:"女性名",m:"男性名",u:"どちらでも"}[i.gender]||"—")+'</dd>'+
+      '<dt>読める度</dt><dd>'+(i.readability?stars(i.readability,"read")+' <span class="hint">'+RLAB[i.readability]+'</span>':'—')+'</dd>'+
+      '<dt>タグ</dt><dd><div class="tagrow">'+((i.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join("")||"—")+'</div></dd>'+
+      [creator(i),creator(i)==="owner"?"friend":"owner"].map(r=>noteOf(i,r)?'<dt>'+esc(byName(r))+'の感想</dt><dd class="note">'+esc(noteOf(i,r))+'</dd>':'').join("")+
+      (i.source?'<dt>出会った所</dt><dd>'+esc(i.source)+'</dd>':'')+
+      (same.length?'<dt>同じ読み</dt><dd><div class="same">'+same.map(s=>'<button data-goto="'+esc(s.id)+'">'+esc(s.kanji)+'<small>'+esc(ys(s).filter(y=>ys(i).includes(y)).join("・"))+'</small></button>').join("")+'</div></dd>':'')+
+      (ks.length?'<dt>字で探す</dt><dd><div class="same">'+ks.map(c=>'<button data-k="'+esc(c)+'">'+esc(c)+'</button>').join("")+'</div></dd>':'')+
+      '<dt>登録日</dt><dd>'+(i.createdAt?new Date(i.createdAt).toLocaleDateString("ja-JP"):"—")+'</dd>'+
+    '</dl>'+
+    (canEdit(i)?'<div class="actions" style="margin-top:18px"><button class="btn danger" id="d-del">削除</button><button class="btn primary" id="d-edit">編集</button></div>':
+     auth.role?'<div class="actions" style="margin-top:18px"><button class="btn primary" id="d-note">'+(noteOf(i,auth.role)?'自分の感想を直す':'感想を書く')+'</button></div>':
+     '<div class="actions" style="margin-top:18px"><button class="btn" id="d-login">感想を書く・編集する</button></div>'));
+  const s=$("#overlay");
+  s.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>openDetail(b.dataset.goto));
+  s.querySelectorAll(".same [data-k]").forEach(b=>b.onclick=()=>{closeSheet();filterKanji(b.dataset.k)});
+  const ed=$("#d-edit");if(ed)ed.onclick=()=>openForm(i);
+  const nb=$("#d-note");if(nb)nb.onclick=()=>openNote(i);
+  const lg=$("#d-login");if(lg)lg.onclick=()=>openKey(()=>openDetail(i.id));
+  const del=$("#d-del");if(del)del.onclick=async()=>{
+    if(!del.dataset.armed){del.dataset.armed="1";del.textContent="もう一度押すと削除";return}
+    del.disabled=true;
+    try{await api({action:"delete",key:auth.key,id:i.id});state.items=state.items.filter(x=>x.id!==i.id);closeSheet();render();toast("「"+i.kanji+"」を削除しました")}
+    catch(e){del.disabled=false;toast(e.code==="forbidden"?"この名前は削除できません":"削除できませんでした。少し待ってもう一度試してください")}}
+}
+
+function openNote(i){
+  openSheet('<h2><button class="btn ghost" data-close>← 戻る</button><span>'+esc(i.kanji)+'の感想</span></h2>'+
+    '<form id="nf" novalidate><div class="field"><label for="f-note">感想メモ（'+esc(byName(auth.role))+'）</label><textarea id="f-note" placeholder="どこが素敵だと思ったか、読めたかどうか など">'+esc(noteOf(i,auth.role))+'</textarea><span class="hint">書けるのは自分の感想だけです。名前の内容は登録した人が編集します。</span></div>'+
+    '<div class="err" id="n-err"></div><div class="actions"><button type="button" class="btn" id="n-back">やめる</button><button type="submit" class="btn primary" id="n-save">保存</button></div></form>');
+  $("#n-back").onclick=()=>openDetail(i.id);
+  $("#overlay h2 [data-close]").onclick=()=>openDetail(i.id);
+  setTimeout(()=>$("#f-note").focus(),50);
+  $("#nf").addEventListener("submit",async e=>{
+    e.preventDefault();const b=$("#n-save");b.disabled=true;b.textContent="保存中…";$("#n-err").textContent="";
+    try{const j=await api({action:"note",key:auth.key,id:i.id,note:$("#f-note").value.trim()});
+      state.items=state.items.map(x=>x.id===i.id?j.item:x);render();openDetail(i.id);toast("感想を保存しました")}
+    catch(err){b.disabled=false;b.textContent="保存";
+      $("#n-err").textContent=err.code==="bad_key"?"合言葉が変わったようです。いったん「終了」して入り直してください。":err.code==="not_found"?"この名前は削除されたようです。":"保存できませんでした。少し待ってもう一度試してください。"}
+  })}
+
+function openForm(item){
+  const it=item||{kanji:"",yomi:"",gender:"n",tags:[],rating:0,readability:0,source:""};
+  let tags=[...(it.tags||[])];const rating=it.rating||0;let gender=it.gender||"n";let readability=it.readability||0;
+  openSheet(
+    '<h2><button class="btn ghost" data-close>← 閉じる</button><span>'+(item?'名前を編集':'名前を登録')+'</span></h2>'+
+    '<form id="fm" novalidate>'+
+    '<div class="two"><div class="field"><label for="f-kanji">表記</label><input type="text" id="f-kanji" autocomplete="off" placeholder="例：周" value="'+esc(it.kanji)+'"></div>'+
+    '<div class="field"><label for="f-yomi">読み（ひらがな）</label><input type="text" id="f-yomi" autocomplete="off" placeholder="例：はじめ・さく" value="'+esc(item?yStr(it):"")+'"><span class="hint">複数あるときは「・」「、」や空白で区切る。カタカナも可</span></div></div>'+
+    '<div id="f-same" class="hint" style="margin:-6px 0 12px"></div>'+
+    '<div class="field"><span class="lbl">性別</span><div class="seg" id="f-g">'+
+      [["f","女"],["m","男"],["u","両"],["n","未設定"]].map(([k,l])=>'<button type="button" data-fg="'+k+'" aria-pressed="'+(gender===k)+'">'+l+'</button>').join("")+'</div></div>'+
+    '<div class="field"><span class="lbl">初見で読める度（★が多いほど読みやすい）</span><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="starpick read" id="f-read">'+[1,2,3,4,5].map(n=>'<button type="button" data-n="'+n+'" aria-label="'+n+'">★</button>').join("")+'</div><span class="hint" id="f-readlab"></span></div></div>'+
+    '<div class="field"><span class="lbl">タグ（いくつでも）</span><div class="chips" id="f-tags" style="margin-top:0"></div>'+
+      '<div class="addtag"><input type="text" id="f-newtag" placeholder="新しいタグ（例：月の名前）" aria-label="新しいタグ"><button type="button" class="btn" id="f-addtag">追加</button></div></div>'+
+    '<div class="field"><label for="f-kn">感想メモ（'+esc(byName(auth.role))+'）</label><textarea id="f-kn" placeholder="字の意味、読みの面白さ、どこが素敵だと思ったかなど">'+esc(item?noteOf(item,auth.role):"")+'</textarea></div>'+
+    '<div class="field"><label for="f-src">出会った所</label><input type="text" id="f-src" placeholder="小説の登場人物、ニュース、史料 など" value="'+esc(it.source)+'"></div>'+
+    '<div class="err" id="f-err"></div>'+
+    '<div class="actions"><button type="button" class="btn" data-close>やめる</button><button type="submit" class="btn primary" id="f-save">'+(item?'保存':'登録')+'</button></div>'+
+    '</form>');
+  const s=$("#overlay");
+  const drawRead=()=>{s.querySelectorAll("#f-read button").forEach(b=>b.classList.toggle("on",+b.dataset.n<=readability));$("#f-readlab").textContent=RLAB[readability]};
+  s.querySelectorAll("#f-read button").forEach(b=>b.onclick=()=>{readability=(+b.dataset.n===readability)?0:+b.dataset.n;drawRead()});drawRead();
+  s.querySelectorAll("#f-g button").forEach(b=>b.onclick=()=>{gender=b.dataset.fg;s.querySelectorAll("#f-g button").forEach(x=>x.setAttribute("aria-pressed",x===b))});
+  const drawTags=()=>{const all=[...new Set([...allTags(),...tags])];
+    $("#f-tags").innerHTML=all.map(t=>'<button type="button" class="chip" data-t="'+esc(t)+'" aria-pressed="'+tags.includes(t)+'">'+esc(t)+'</button>').join("");
+    s.querySelectorAll("#f-tags .chip").forEach(b=>b.onclick=()=>{const t=b.dataset.t;tags=tags.includes(t)?tags.filter(x=>x!==t):[...tags,t];drawTags()})};
+  drawTags();
+  const addTag=()=>{const v=$("#f-newtag").value.trim();if(v&&!tags.includes(v))tags.push(v);$("#f-newtag").value="";drawTags()};
+  $("#f-addtag").onclick=addTag;
+  $("#f-newtag").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();addTag()}});
+  const showSame=()=>{const y=splitY($("#f-yomi").value);const k=$("#f-kanji").value.trim();
+    const dup=state.items.find(x=>x.kanji===k&&overlap(ys(x),y)&&(!item||x.id!==item.id));
+    const same=y.length?state.items.filter(x=>overlap(ys(x),y)&&x.kanji!==k&&(!item||x.id!==item.id)):[];
+    $("#f-same").textContent=dup?"同じ表記と読みの名前がすでに登録されています。":same.length?"同じ読みの登録済み表記："+same.map(x=>x.kanji).join("・"):""};
+  $("#f-yomi").addEventListener("input",showSame);$("#f-kanji").addEventListener("input",showSame);showSame();
+  if(!item)setTimeout(()=>$("#f-kanji").focus(),50);
+  $("#fm").addEventListener("submit",async e=>{
+    e.preventDefault();
+    const kanji=$("#f-kanji").value.trim().replace(/\s+/g,"");const yomis=splitY($("#f-yomi").value);const yomi=yomis[0]||"";
+    if(!kanji||!yomi){$("#f-err").textContent="表記と読みは両方入れてください。";return}
+    if(!yomis.every(y=>/^[ぁ-ゟー]+$/.test(y))){$("#f-err").textContent="読みはひらがなで入れてください。";return}
+    const data={kanji,yomi,yomis,gender,tags,rating,readability,source:$("#f-src").value.trim(),myNote:$("#f-kn").value.trim()};
+    const btn=$("#f-save");btn.disabled=true;btn.textContent="保存中…";$("#f-err").textContent="";
+    try{
+      const j=await api({action:"save",key:auth.key,id:item?.id,item:data});
+      if(item)state.items=state.items.map(x=>x.id===item.id?j.item:x);else state.items.push(j.item);
+      closeSheet();render();toast(item?"「"+kanji+"」を保存しました":"「"+kanji+"」を登録しました")}
+    catch(err){btn.disabled=false;btn.textContent=item?'保存':'登録';
+      $("#f-err").textContent=err.code==="bad_key"?"合言葉が変わったようです。いったん「終了」して入り直してください。":err.code==="forbidden"?"この名前は編集できません。":err.code==="full"?"登録できる件数の上限に達しました。":"保存できませんでした。少し待ってもう一度試してください。"}
+  });
+}
+
+function filterKanji(k){state.kanji=k;state.tag=null;setTab("list");window.scrollTo({top:0})}
+function setTab(t){state.tab=t;document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===t));
+  ["list","kanji","yomi"].forEach(p=>$("#pane-"+p).hidden=p!==t);render()}
+
+/* ---------- イベント ---------- */
+document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+$("#q").addEventListener("input",e=>{state.q=e.target.value;renderList()});
+$("#sort").addEventListener("change",e=>{state.sort=e.target.value;renderList()});
+function segs(id,attr,key,after){document.querySelectorAll("#"+id+" button").forEach(b=>b.onclick=()=>{state[key]=b.dataset[attr];document.querySelectorAll("#"+id+" button").forEach(x=>x.setAttribute("aria-pressed",x===b));if(after)after();renderList()})}
+segs("seg-g","g","gender");segs("seg-by","by","by");
+segs("seg-v","v","view",()=>{try{localStorage.setItem("onamae-view",state.view)}catch(e){}});
+$("#tagbar").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;
+  if(b.dataset.clear==="kanji")state.kanji=null;else if(b.dataset.tag!=null)state.tag=state.tag===b.dataset.tag?null:b.dataset.tag;render()});
+$("#list").addEventListener("click",e=>{const c=e.target.closest("[data-id]");if(c)openDetail(c.dataset.id)});
+$("#list").addEventListener("keydown",e=>{if(e.key==="Enter"){const c=e.target.closest("tr[data-id]");if(c)openDetail(c.dataset.id)}});
+$("#kgrid").addEventListener("click",e=>{const c=e.target.closest("[data-k]");if(c)filterKanji(c.dataset.k)});
+$("#ylist").addEventListener("click",e=>{const c=e.target.closest("[data-id]");if(c)openDetail(c.dataset.id)});
+$("#btn-add").onclick=()=>auth.role?openForm(null):openKey(()=>openForm(null));
+try{const v=localStorage.getItem("onamae-view");if(v==="table"||v==="cards"){state.view=v;document.querySelectorAll("#seg-v button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.v===v))}}catch(e){}
+
+/* ---------- 起動 ---------- */
+render();
+load();
+(async()=>{let k=null;try{k=localStorage.getItem("onamae-key")}catch(e){}
+  if(!k)return;
+  try{const j=await api({action:"whoami",key:k});auth={key:k,role:j.role};if(j.names)state.names=j.names;render()}
+  catch(e){if(e.code==="bad_key"){try{localStorage.removeItem("onamae-key")}catch(_){}}}})();
+</script>
+</body>
+</html>
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>好きなお名前帳</title>
+<meta name="description" content="漢字と読みが素敵な日本人の名前を集めた名前帳">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
+<style>
+:root{
+  --page:#ffffff; --paper:#f5f7f9; --sheet:#ffffff; --ink:#1b2637; --ink2:#5d6878; --rule:#dfe4ea;
+  --ai:#2c4f84; --ai-soft:#eaf0f7; --kin:#b08326; --kin-soft:#f8f1e2; --danger:#a33a3a; --masu:#cfd7e2;
+  --f-name:"Shippori Mincho B1","Hiragino Mincho ProN","Yu Mincho",serif;
+  --f-ui:"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",system-ui,sans-serif;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:var(--page);color:var(--ink);font-family:var(--f-ui);font-size:15px;line-height:1.6}
+img{max-width:100%}
+[hidden]{display:none!important}
+.wrap{max-width:1040px;margin:0 auto;padding-block:20px 80px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ai);outline-offset:2px}
+
+header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--rule)}
+h1{font-family:var(--f-name);font-weight:700;font-size:1.9rem;letter-spacing:.12em;margin:0;line-height:1.2}
+h1 small{display:block;font-family:var(--f-ui);font-size:.75rem;font-weight:500;letter-spacing:.08em;color:var(--ink2);margin-bottom:4px}
+.headright{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.count{font-size:.85rem;color:var(--ink2);font-variant-numeric:tabular-nums}
+.btn{border:1px solid var(--rule);background:var(--sheet);border-radius:8px;padding:8px 14px;font-weight:500}
+.btn:hover{border-color:var(--ai)}
+.btn.primary{background:var(--ai);border-color:var(--ai);color:var(--sheet)}
+.btn.danger{color:var(--danger);border-color:var(--danger);background:transparent}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--ink2)}
+.btn[disabled]{opacity:.45;cursor:default}
+.who{font-size:.78rem;color:var(--ink2);border:1px solid var(--rule);border-radius:999px;padding:3px 10px;background:var(--paper);white-space:nowrap}
+.who b{color:var(--ink);font-weight:700}
+.linkbtn{border:0;background:none;color:var(--ai);font-size:.78rem;padding:0 0 0 6px;text-decoration:underline}
+
+.tabs{display:flex;gap:4px;margin:16px 0 12px;border-bottom:1px solid var(--rule)}
+.tab{border:0;background:none;padding:8px 12px;color:var(--ink2);border-bottom:2px solid transparent;margin-bottom:-1px;font-weight:500}
+.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--ai)}
+
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.search{flex:1 1 220px;min-width:0;border:1px solid var(--rule);background:var(--sheet);border-radius:8px;padding:8px 12px}
+select{border:1px solid var(--rule);background:var(--sheet);border-radius:8px;padding:8px 10px}
+.seg{display:inline-flex;border:1px solid var(--rule);border-radius:8px;overflow:hidden;background:var(--sheet)}
+.seg button{border:0;background:none;padding:7px 11px;color:var(--ink2);font-size:.9rem}
+.seg button[aria-pressed="true"]{background:var(--ai-soft);color:var(--ink);font-weight:500}
+
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{border:1px solid var(--rule);background:var(--sheet);border-radius:999px;padding:3px 11px;font-size:.82rem;color:var(--ink2)}
+.chip[aria-pressed="true"]{background:var(--ai);border-color:var(--ai);color:var(--sheet)}
+.chip.active-filter{background:var(--ai-soft);border-color:var(--ai);color:var(--ink)}
+.chip .x{margin-left:6px;opacity:.7}
+
+.notice{margin-top:12px;padding:10px 12px;border:1px dashed var(--rule);border-radius:8px;font-size:.85rem;color:var(--ink2)}
+
+/* カード */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:16px}
+.card{background:var(--sheet);border:1px solid var(--rule);border-radius:10px;padding:14px 14px 12px;text-align:left;display:flex;flex-direction:column;gap:8px;min-width:0}
+.card:hover{border-color:var(--ai)}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.yomi{font-size:.8rem;color:var(--ink2);letter-spacing:.1em}
+.masu{display:flex;gap:3px;margin-top:2px;flex-wrap:wrap}
+.masu span{width:2.6rem;height:2.6rem;display:grid;place-items:center;border:1px solid var(--masu);font-family:var(--f-name);font-weight:700;font-size:1.75rem;line-height:1;
+  background-image:linear-gradient(to right,transparent calc(50% - .5px),color-mix(in srgb,var(--masu) 55%,transparent) calc(50% - .5px),color-mix(in srgb,var(--masu) 55%,transparent) calc(50% + .5px),transparent calc(50% + .5px)),linear-gradient(to bottom,transparent calc(50% - .5px),color-mix(in srgb,var(--masu) 55%,transparent) calc(50% - .5px),color-mix(in srgb,var(--masu) 55%,transparent) calc(50% + .5px),transparent calc(50% + .5px))}
+.marks{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.gmark{font-size:.72rem;border:1px solid var(--rule);border-radius:4px;padding:0 6px;color:var(--ink2);white-space:nowrap}
+.bymark{font-size:.68rem;border-radius:4px;padding:0 6px;white-space:nowrap;background:var(--ai-soft);color:var(--ai)}
+.bymark.friend{background:var(--kin-soft);color:var(--kin)}
+.stars{color:var(--kin);letter-spacing:1px;font-size:.9rem}
+.stars .off{color:var(--rule)}
+.stars.read{color:var(--ai)}
+.rates{display:grid;grid-template-columns:auto 1fr;gap:0 8px;align-items:center}
+.rates .rl{font-size:.7rem;color:var(--ink2);letter-spacing:.04em}
+.none{font-size:.8rem;color:var(--ink2)}
+.tagrow{display:flex;gap:4px;flex-wrap:wrap}
+.tag{font-size:.72rem;background:var(--ai-soft);color:var(--ink);border-radius:4px;padding:1px 7px}
+.card-memo{font-size:.82rem;color:var(--ink2);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+
+/* 一覧表 */
+.tablewrap{overflow-x:auto;margin-top:16px;background:var(--sheet);border:1px solid var(--rule);border-radius:10px}
+table{border-collapse:collapse;width:100%;min-width:620px}
+th,td{padding:9px 12px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:middle}
+th{font-size:.75rem;letter-spacing:.08em;color:var(--ink2);font-weight:500}
+tr.row{cursor:pointer}
+tr.row:hover td{background:var(--ai-soft)}
+td.nm{font-family:var(--f-name);font-weight:700;font-size:1.25rem;white-space:nowrap}
+
+/* 索引 */
+.index-intro{font-size:.85rem;color:var(--ink2);margin:14px 0 6px}
+.kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px}
+.kcell{background:var(--sheet);border:1px solid var(--rule);border-radius:8px;padding:8px 4px 6px;display:flex;flex-direction:column;align-items:center}
+.kcell:hover{border-color:var(--ai)}
+.kcell b{font-family:var(--f-name);font-size:1.8rem;line-height:1.1}
+.kcell small{font-size:.72rem;color:var(--ink2);font-variant-numeric:tabular-nums}
+.ylist{display:grid;gap:8px}
+.yrow{background:var(--sheet);border:1px solid var(--rule);border-radius:8px;padding:10px 12px;display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+.yrow .y{min-width:6em;color:var(--ink2);letter-spacing:.08em}
+.yrow .ks{display:flex;gap:6px;flex-wrap:wrap}
+.yrow .ks button{border:1px solid var(--rule);background:transparent;border-radius:6px;padding:2px 10px;font-family:var(--f-name);font-weight:700;font-size:1.15rem}
+.yrow .ks button:hover{border-color:var(--ai)}
+.yrow.multi{border-color:var(--ai)}
+.badge{font-size:.72rem;color:var(--ai);font-weight:500}
+
+.empty{text-align:center;padding:48px 16px;color:var(--ink2)}
+.empty b{display:block;font-family:var(--f-name);font-size:1.3rem;color:var(--ink);margin-bottom:6px}
+
+/* シート */
+.overlay{position:fixed;inset:0;background:color-mix(in srgb,var(--ink) 35%,transparent);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--sheet);width:100%;max-width:620px;max-height:calc(100% - 60px - env(safe-area-inset-top,0px));overflow:auto;border-radius:14px 14px 0 0;
+  padding-block:18px calc(20px + env(safe-area-inset-bottom,0px));
+  padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px))}
+@media(min-width:700px){.overlay{align-items:center}.sheet{border-radius:14px}}
+.sheet h2{margin:0 0 14px;font-size:1.05rem;font-weight:700;display:flex;align-items:center;gap:10px}
+.sheet h2 .btn.ghost{padding:6px 10px 6px 0}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}
+.field>label,.field>.lbl{font-size:.78rem;letter-spacing:.06em;color:var(--ink2);font-weight:500}
+.field input[type=text],.field input[type=password],.field textarea{border:1px solid var(--rule);background:var(--paper);border-radius:8px;padding:9px 11px;width:100%}
+.field textarea{min-height:68px;resize:vertical}
+#f-kanji{font-family:var(--f-name);font-weight:700;font-size:1.5rem;letter-spacing:.08em}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.starpick{display:flex;gap:2px}
+.starpick button{border:0;background:none;font-size:1.5rem;padding:0 2px;color:var(--rule);line-height:1}
+.starpick button.on{color:var(--kin)}
+.starpick.read button.on{color:var(--ai)}
+.addtag{display:flex;gap:6px;margin-top:6px}
+.addtag input{flex:1;min-width:0;border:1px solid var(--rule);background:var(--paper);border-radius:8px;padding:6px 10px}
+.hint{font-size:.75rem;color:var(--ink2)}
+.err{color:var(--danger);font-size:.82rem;min-height:1.2em}
+.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
+.detail-name{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.detail-name .masu span{width:3.4rem;height:3.4rem;font-size:2.4rem}
+.dl{display:grid;grid-template-columns:6.5em 1fr;gap:6px 12px;font-size:.92rem;margin:0}
+.dl dt{color:var(--ink2);font-size:.8rem;padding-top:2px}
+.dl dd{margin:0;white-space:pre-wrap;min-width:0;overflow-wrap:anywhere}
+.same{display:flex;gap:6px;flex-wrap:wrap}
+.same button{border:1px solid var(--rule);background:transparent;border-radius:6px;padding:1px 9px;font-family:var(--f-name);font-weight:700}
+.same small{font-family:var(--f-ui);font-weight:400;font-size:.72rem;color:var(--ink2);margin-left:4px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--sheet);padding:8px 16px;border-radius:8px;font-size:.88rem;z-index:30}
+@media(prefers-reduced-motion:no-preference){.sheet{animation:up .18s ease-out}@keyframes up{from{transform:translateY(16px);opacity:.6}}}
+
+/* スマホ */
+@media(max-width:600px){
+  body{font-size:14px}
+  .wrap{padding-block:10px 60px}
+  header.top{align-items:center;padding-bottom:8px}
+  h1{font-size:1.3rem;letter-spacing:.08em}
+  h1 small{display:none}
+  .count{font-size:.75rem}
+  #btn-add{padding:6px 10px;font-size:.85rem;white-space:nowrap}
+  .who{font-size:.7rem;padding:2px 8px}
+  .tabs{margin:6px 0 8px}
+  .tab{padding:6px 10px;font-size:.88rem}
+  .tools{gap:6px}
+  .search{flex:1 1 100%;padding:6px 10px}
+  select{padding:5px 6px;font-size:.82rem}
+  .seg button{padding:5px 8px;font-size:.8rem}
+  .chips{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:2px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{white-space:nowrap;padding:2px 9px;font-size:.75rem}
+  .notice{margin-top:8px;padding:6px 10px;font-size:.75rem}
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+  .card{padding:9px 9px 8px;gap:5px;border-radius:8px}
+  .yomi{font-size:.7rem;letter-spacing:.04em}
+  .masu{gap:2px}
+  .masu span{width:1.9rem;height:1.9rem;font-size:1.3rem}
+  .gmark,.bymark{font-size:.62rem;padding:0 4px}
+  .rates{gap:0 5px}
+  .rates .rl{font-size:.62rem}
+  .stars{font-size:.72rem;letter-spacing:0}
+  .tag{font-size:.64rem;padding:0 5px}
+  .card-memo{font-size:.72rem;-webkit-line-clamp:1;line-height:1.45}
+  .tablewrap{margin-top:10px}
+  th,td{padding:6px 8px}
+  td.nm{font-size:1.05rem}
+  .kgrid{grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px}
+  .kcell b{font-size:1.4rem}
+  .yrow{padding:7px 10px;gap:10px}
+  .sheet{padding-block:10px calc(14px + env(safe-area-inset-bottom,0px));padding-left:max(14px,env(safe-area-inset-left,0px));padding-right:max(14px,env(safe-area-inset-right,0px));font-size:13px}
+  .sheet h2{font-size:.92rem;margin:0 0 8px}
+  .sheet h2 .btn.ghost{padding:4px 8px 4px 0;font-size:.85rem}
+  .two{gap:8px}
+  .field{gap:3px;margin-bottom:9px}
+  .field>label,.field>.lbl{font-size:.7rem}
+  .field input[type=text],.field input[type=password],.field textarea{padding:6px 8px;border-radius:6px;font-size:16px}
+  .field textarea{min-height:52px}
+  #f-kanji{font-size:1.15rem}
+  .hint{font-size:.66rem;line-height:1.4}
+  #f-g button{padding:4px 7px;font-size:.75rem}
+  .starpick button{font-size:1.2rem;padding:0 1px}
+  #f-tags .chip{font-size:.72rem;padding:2px 8px}
+  #f-tags{flex-wrap:wrap;overflow:visible}
+  .addtag{margin-top:4px}
+  .addtag input{padding:4px 8px;font-size:16px}
+  .addtag .btn{padding:4px 10px;font-size:.82rem}
+  .err{min-height:0}
+  .actions .btn{padding:6px 14px;font-size:.88rem}
+  .detail-name .masu span{width:2.6rem;height:2.6rem;font-size:1.8rem}
+  .dl{grid-template-columns:5.5em 1fr;gap:4px 10px;font-size:.84rem}
+  .dl dt{font-size:.72rem}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1><small>漢字と読みの蒐集</small>好きなお名前帳</h1>
+    <div class="headright">
+      <span class="count" id="count"></span>
+      <span id="who"></span>
+      <button class="btn primary" id="btn-add">＋ 名前を登録</button>
+    </div>
+  </header>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="list" aria-selected="true">名前</button>
+    <button class="tab" role="tab" data-tab="kanji" aria-selected="false">漢字索引</button>
+    <button class="tab" role="tab" data-tab="yomi" aria-selected="false">読み索引</button>
+  </div>
+
+  <section id="pane-list">
+    <div class="tools">
+      <input class="search" id="q" type="search" placeholder="漢字・読み・メモで検索" aria-label="検索">
+      <select id="sort" aria-label="並び順">
+        <option value="new">新しい順</option>
+        <option value="old">古い順</option>
+        <option value="yomi">読み（五十音）</option>
+        <option value="hard">読める度（読みにくい順）</option>
+        <option value="easy">読める度（読みやすい順）</option>
+        <option value="len">文字数</option>
+      </select>
+      <div class="seg" role="group" aria-label="性別" id="seg-g">
+        <button data-g="all" aria-pressed="true">すべて</button>
+        <button data-g="f" aria-pressed="false">女</button>
+        <button data-g="m" aria-pressed="false">男</button>
+        <button data-g="u" aria-pressed="false">両</button>
+      </div>
+      <div class="seg" role="group" aria-label="登録した人" id="seg-by">
+        <button data-by="all" aria-pressed="true">全員</button>
+        <button data-by="owner" aria-pressed="false" id="by-owner">ぬぬまる</button>
+        <button data-by="friend" aria-pressed="false" id="by-friend">友人</button>
+      </div>
+      <div class="seg" role="group" aria-label="表示" id="seg-v">
+        <button data-v="cards" aria-pressed="true">カード</button>
+        <button data-v="table" aria-pressed="false">表</button>
+      </div>
+    </div>
+    <div class="chips" id="tagbar"></div>
+    <div id="notices"></div>
+    <div id="list"></div>
+  </section>
+
+  <section id="pane-kanji" hidden>
+    <p class="index-intro">登録した名前に使われている漢字です。数字はその字を含む名前の件数。押すとその字を含む名前だけを表示します。</p>
+    <div class="kgrid" id="kgrid"></div>
+  </section>
+
+  <section id="pane-yomi" hidden>
+    <p class="index-intro">読みごとの表記の一覧です。同じ読みで複数の表記を集めたものは枠を強調しています。</p>
+    <div class="ylist" id="ylist"></div>
+  </section>
+</div>
+
+<div id="overlay" class="overlay" hidden></div>
+<div id="toast" class="toast" hidden></div>
+
+<script>
+/* 保存先（Google Apps Script のウェブアプリURL） */
+const API = "https://script.google.com/macros/s/AKfycbx5nrwSBTmDq1QsgBIlosEqFdu0Kq36eFNr_h1beBHeKnPRkIYTengrogimvvZN57Yb/exec";
+
+const DEFAULT_TAGS=["古風な訓読み","珍しい組み合わせ","一字名","万葉仮名風","熟字訓","重箱読み","季節","自然","色","歴史上の人物"];
+const GLABEL={f:"女",m:"男",u:"両",n:""};
+const RLAB=["未評価","まず読めない","かなり難しい","迷う","たぶん読める","誰でも読める"];
+const state={items:[],names:{owner:"ぬぬまる",friend:"友人"},q:"",tag:null,kanji:null,gender:"all",by:"all",sort:"new",view:"cards",tab:"list",loaded:false,error:false};
+let auth={key:null,role:null};
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const chars=s=>Array.from(String(s||"").trim());
+const isKanji=c=>/[\u3400-\u9FFF\uF900-\uFAFF\u{20000}-\u{2FA1F}\u3005\u3006]/u.test(c);
+const kata2hira=s=>String(s||"").replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+const normY=s=>kata2hira(String(s||"").trim().replace(/\s+/g,""));
+const ys=i=>[...new Set((Array.isArray(i.yomis)&&i.yomis.length?i.yomis:[i.yomi]).map(normY).filter(Boolean))];
+const yStr=i=>ys(i).join("・");
+const splitY=s=>[...new Set(String(s||"").split(/[・･、,，\/／\s　]+/).map(normY).filter(Boolean))];
+const overlap=(a,b)=>a.some(y=>b.includes(y));
+const byName=b=>b==="friend"?state.names.friend:state.names.owner;
+const canEdit=i=>auth.role==="owner"||(!!auth.role&&i.by===auth.role);
 
 function stars(n,kind){n=n||0;const read=kind==="read";if(read&&!n)return '<span class="none">—</span>';let h="";for(let i=1;i<=5;i++)h+=i<=n?"★":'<span class="off">★</span>';return '<span class="stars'+(read?' read':'')+'" aria-label="'+(read?'読める度':'好き度')+n+'">'+h+'</span>'}
 function rates(i){return '<div class="rates"><span class="rl">読める度</span>'+stars(i.readability,"read")+'</div>'}
