@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>好きなお名前帳</title>
 <meta name="description" content="漢字と読みが素敵な日本人の名前を集めた名前帳">
@@ -231,7 +232,6 @@ td.nm{font-family:var(--f-name);font-weight:700;font-size:1.25rem;white-space:no
         <option value="new">新しい順</option>
         <option value="old">古い順</option>
         <option value="yomi">読み（五十音）</option>
-        <option value="rating">好き度</option>
         <option value="hard">読める度（読みにくい順）</option>
         <option value="easy">読める度（読みやすい順）</option>
         <option value="len">文字数</option>
@@ -284,7 +284,7 @@ let auth={key:null,role:null};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const chars=s=>Array.from(String(s||"").trim());
-const isKanji=c=>/[㐀-鿿豈-﫿\u{20000}-\u{2FA1F}々〆]/u.test(c);
+const isKanji=c=>/[\u3400-\u9FFF\uF900-\uFAFF\u{20000}-\u{2FA1F}\u3005\u3006]/u.test(c);
 const kata2hira=s=>String(s||"").replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
 const normY=s=>kata2hira(String(s||"").trim().replace(/\s+/g,""));
 const ys=i=>[...new Set((Array.isArray(i.yomis)&&i.yomis.length?i.yomis:[i.yomi]).map(normY).filter(Boolean))];
@@ -295,7 +295,7 @@ const byName=b=>b==="friend"?state.names.friend:state.names.owner;
 const canEdit=i=>auth.role==="owner"||(!!auth.role&&i.by===auth.role);
 
 function stars(n,kind){n=n||0;const read=kind==="read";if(read&&!n)return '<span class="none">—</span>';let h="";for(let i=1;i<=5;i++)h+=i<=n?"★":'<span class="off">★</span>';return '<span class="stars'+(read?' read':'')+'" aria-label="'+(read?'読める度':'好き度')+n+'">'+h+'</span>'}
-function rates(i){return '<div class="rates"><span class="rl">好き度</span>'+stars(i.rating)+'<span class="rl">読める度</span>'+stars(i.readability,"read")+'</div>'}
+function rates(i){return '<div class="rates"><span class="rl">読める度</span>'+stars(i.readability,"read")+'</div>'}
 function masu(k){return '<div class="masu" aria-hidden="true">'+chars(k).map(c=>'<span>'+esc(c)+'</span>').join("")+'</div>'}
 function bymark(i){return '<span class="bymark'+(i.by==="friend"?' friend':'')+'">'+esc(byName(i.by))+'</span>'}
 function toast(t){const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,2400)}
@@ -331,9 +331,8 @@ function filtered(){
     new:(x,y)=>(y.createdAt||0)-(x.createdAt||0),
     old:(x,y)=>(x.createdAt||0)-(y.createdAt||0),
     yomi:(x,y)=>normY(x.yomi).localeCompare(normY(y.yomi),"ja"),
-    rating:(x,y)=>(y.rating||0)-(x.rating||0)||(y.createdAt||0)-(x.createdAt||0),
-    hard:(x,y)=>(x.readability||9)-(y.readability||9)||(y.rating||0)-(x.rating||0),
-    easy:(x,y)=>(y.readability||0)-(x.readability||0)||(y.rating||0)-(x.rating||0),
+    hard:(x,y)=>(x.readability||9)-(y.readability||9)||(y.createdAt||0)-(x.createdAt||0),
+    easy:(x,y)=>(y.readability||0)-(x.readability||0)||(y.createdAt||0)-(x.createdAt||0),
     len:(x,y)=>chars(x.kanji).length-chars(y.kanji).length||normY(x.yomi).localeCompare(normY(y.yomi),"ja")};
   return a.sort(by[state.sort])}
 
@@ -370,8 +369,8 @@ function renderList(){
         (i.kanjiNote?'<div class="card-memo">'+esc(i.kanjiNote)+'</div>':'')+
       '</button>').join("")+'</div>'
   }else{
-    box.innerHTML='<div class="tablewrap"><table><thead><tr><th>名前</th><th>読み</th><th>性別</th><th>好き度</th><th>読める度</th><th>タグ</th><th>登録</th></tr></thead><tbody>'+
-      a.map(i=>'<tr class="row" data-id="'+esc(i.id)+'" tabindex="0"><td class="nm">'+esc(i.kanji)+'</td><td>'+esc(yStr(i))+'</td><td>'+(GLABEL[i.gender]||"—")+'</td><td>'+stars(i.rating)+'</td><td>'+stars(i.readability,"read")+'</td><td><div class="tagrow">'+(i.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join("")+'</div></td><td>'+bymark(i)+'</td></tr>').join("")+
+    box.innerHTML='<div class="tablewrap"><table><thead><tr><th>名前</th><th>読み</th><th>性別</th><th>読める度</th><th>タグ</th><th>登録</th></tr></thead><tbody>'+
+      a.map(i=>'<tr class="row" data-id="'+esc(i.id)+'" tabindex="0"><td class="nm">'+esc(i.kanji)+'</td><td>'+esc(yStr(i))+'</td><td>'+(GLABEL[i.gender]||"—")+'</td><td>'+stars(i.readability,"read")+'</td><td><div class="tagrow">'+(i.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join("")+'</div></td><td>'+bymark(i)+'</td></tr>').join("")+
       '</tbody></table></div>'}
 }
 
@@ -419,7 +418,6 @@ function openDetail(id){
     '<dl class="dl">'+
       '<dt>登録した人</dt><dd>'+bymark(i)+'</dd>'+
       '<dt>性別</dt><dd>'+({f:"女性名",m:"男性名",u:"どちらでも"}[i.gender]||"—")+'</dd>'+
-      '<dt>好き度</dt><dd>'+stars(i.rating)+'</dd>'+
       '<dt>読める度</dt><dd>'+(i.readability?stars(i.readability,"read")+' <span class="hint">'+RLAB[i.readability]+'</span>':'—')+'</dd>'+
       '<dt>タグ</dt><dd><div class="tagrow">'+((i.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join("")||"—")+'</div></dd>'+
       (i.kanjiNote?'<dt>感想メモ</dt><dd>'+esc(i.kanjiNote)+'</dd>':'')+
@@ -441,17 +439,16 @@ function openDetail(id){
 }
 
 function openForm(item){
-  const it=item||{kanji:"",yomi:"",gender:"n",tags:[],rating:3,readability:0,source:"",kanjiNote:""};
-  let tags=[...(it.tags||[])];let rating=it.rating||0;let gender=it.gender||"n";let readability=it.readability||0;
+  const it=item||{kanji:"",yomi:"",gender:"n",tags:[],rating:0,readability:0,source:"",kanjiNote:""};
+  let tags=[...(it.tags||[])];const rating=it.rating||0;let gender=it.gender||"n";let readability=it.readability||0;
   openSheet(
     '<h2><button class="btn ghost" data-close>← 閉じる</button><span>'+(item?'名前を編集':'名前を登録')+'</span></h2>'+
     '<form id="fm" novalidate>'+
     '<div class="two"><div class="field"><label for="f-kanji">表記</label><input type="text" id="f-kanji" autocomplete="off" placeholder="例：周" value="'+esc(it.kanji)+'"></div>'+
     '<div class="field"><label for="f-yomi">読み（ひらがな）</label><input type="text" id="f-yomi" autocomplete="off" placeholder="例：はじめ・さく" value="'+esc(item?yStr(it):"")+'"><span class="hint">複数あるときは「・」「、」や空白で区切る。カタカナも可</span></div></div>'+
     '<div id="f-same" class="hint" style="margin:-6px 0 12px"></div>'+
-    '<div class="two"><div class="field"><span class="lbl">性別</span><div class="seg" id="f-g">'+
+    '<div class="field"><span class="lbl">性別</span><div class="seg" id="f-g">'+
       [["f","女"],["m","男"],["u","両"],["n","未設定"]].map(([k,l])=>'<button type="button" data-fg="'+k+'" aria-pressed="'+(gender===k)+'">'+l+'</button>').join("")+'</div></div>'+
-    '<div class="field"><span class="lbl">好き度</span><div class="starpick" id="f-star">'+[1,2,3,4,5].map(n=>'<button type="button" data-n="'+n+'" aria-label="'+n+'">★</button>').join("")+'</div></div></div>'+
     '<div class="field"><span class="lbl">初見で読める度（★が多いほど読みやすい）</span><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="starpick read" id="f-read">'+[1,2,3,4,5].map(n=>'<button type="button" data-n="'+n+'" aria-label="'+n+'">★</button>').join("")+'</div><span class="hint" id="f-readlab"></span></div></div>'+
     '<div class="field"><span class="lbl">タグ（いくつでも）</span><div class="chips" id="f-tags" style="margin-top:0"></div>'+
       '<div class="addtag"><input type="text" id="f-newtag" placeholder="新しいタグ（例：月の名前）" aria-label="新しいタグ"><button type="button" class="btn" id="f-addtag">追加</button></div></div>'+
@@ -461,8 +458,6 @@ function openForm(item){
     '<div class="actions"><button type="button" class="btn" data-close>やめる</button><button type="submit" class="btn primary" id="f-save">'+(item?'保存':'登録')+'</button></div>'+
     '</form>');
   const s=$("#overlay");
-  const drawStars=()=>s.querySelectorAll("#f-star button").forEach(b=>b.classList.toggle("on",+b.dataset.n<=rating));
-  s.querySelectorAll("#f-star button").forEach(b=>b.onclick=()=>{rating=(+b.dataset.n===rating)?0:+b.dataset.n;drawStars()});drawStars();
   const drawRead=()=>{s.querySelectorAll("#f-read button").forEach(b=>b.classList.toggle("on",+b.dataset.n<=readability));$("#f-readlab").textContent=RLAB[readability]};
   s.querySelectorAll("#f-read button").forEach(b=>b.onclick=()=>{readability=(+b.dataset.n===readability)?0:+b.dataset.n;drawRead()});drawRead();
   s.querySelectorAll("#f-g button").forEach(b=>b.onclick=()=>{gender=b.dataset.fg;s.querySelectorAll("#f-g button").forEach(x=>x.setAttribute("aria-pressed",x===b))});
