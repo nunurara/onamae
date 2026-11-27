@@ -59,7 +59,10 @@ select{border:1px solid var(--rule);background:var(--sheet);border-radius:8px;pa
 .chip.active-filter{background:var(--ai-soft);border-color:var(--ai);color:var(--ink)}
 .chip .x{margin-left:6px;opacity:.7}
 .chip.del{border-style:dashed;color:var(--ink)}
-.chip.del.armed{border-style:solid;border-color:var(--danger);color:var(--danger);background:#fbefef}
+.chip.del[aria-pressed="true"]{border-style:solid;border-color:var(--ai);background:var(--ai-soft);color:var(--ai)}
+.tagedit{margin-top:8px;padding:10px;border:1px dashed var(--rule);border-radius:8px;background:var(--paper)}
+.tagedit .addtag{margin-top:0}
+.tagedit-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}
 .lblrow{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 
 .notice{margin-top:12px;padding:10px 12px;border:1px dashed var(--rule);border-radius:8px;font-size:.85rem;color:var(--ink2)}
@@ -281,7 +284,7 @@ const API = "https://script.google.com/macros/s/AKfycbx5nrwSBTmDq1QsgBIlosEqFdu0
 const DEFAULT_TAGS=["古風な訓読み","珍しい組み合わせ","一字名","万葉仮名風","熟字訓","重箱読み","季節","自然","色","歴史上の人物"];
 const GLABEL={f:"女",m:"男",u:"両",n:""};
 const RLAB=["未評価","まず読めない","かなり難しい","迷う","たぶん読める","誰でも読める"];
-const state={items:[],names:{owner:"ぬぬまる",friend:"友人"},q:"",tag:null,kanji:null,gender:"all",by:"all",sort:"new",view:"cards",tab:"list",loaded:false,error:false,hiddenTags:[]};
+const state={items:[],names:{owner:"ぬぬまる",friend:"友人"},q:"",tag:null,kanji:null,gender:"all",by:"all",sort:"new",view:"cards",tab:"list",loaded:false,error:false,hiddenTags:[],extraTags:[]};
 let auth={key:null,role:null};
 
 const $=s=>document.querySelector(s);
@@ -314,12 +317,12 @@ async function api(body){
 async function load(){
   try{
     const r=await fetch(API,{cache:"no-store"});const j=await r.json();
-    state.items=j.items||[];if(j.names)state.names=j.names;state.hiddenTags=j.hiddenTags||[];state.error=false;
+    state.items=j.items||[];if(j.names)state.names=j.names;state.hiddenTags=j.hiddenTags||[];state.extraTags=j.extraTags||[];state.error=false;
   }catch(e){state.error=true}
   state.loaded=true;render()}
 
 /* ---------- 描画 ---------- */
-function allTags(){const s=new Set(DEFAULT_TAGS.filter(t=>!state.hiddenTags.includes(t)));state.items.forEach(i=>(i.tags||[]).forEach(t=>s.add(t)));return [...s]}
+function allTags(){const s=new Set([...DEFAULT_TAGS.filter(t=>!state.hiddenTags.includes(t)),...state.extraTags]);state.items.forEach(i=>(i.tags||[]).forEach(t=>s.add(t)));return [...s]}
 function usedTags(){const m=new Map();state.items.forEach(i=>(i.tags||[]).forEach(t=>m.set(t,(m.get(t)||0)+1)));return m}
 
 function filtered(){
@@ -474,7 +477,8 @@ function openForm(item){
     '<div class="field"><span class="lbl">性別</span><div class="seg" id="f-g">'+
       [["f","女"],["m","男"],["u","両"],["n","未設定"]].map(([k,l])=>'<button type="button" data-fg="'+k+'" aria-pressed="'+(gender===k)+'">'+l+'</button>').join("")+'</div></div>'+
     '<div class="field"><span class="lbl">初見で読める度（★が多いほど読みやすい）</span><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="starpick read" id="f-read">'+[1,2,3,4,5].map(n=>'<button type="button" data-n="'+n+'" aria-label="'+n+'">★</button>').join("")+'</div><span class="hint" id="f-readlab"></span></div></div>'+
-    '<div class="field"><div class="lblrow"><span class="lbl">タグ（いくつでも）</span>'+(auth.role==="owner"?'<button type="button" class="linkbtn" id="f-tagmng">タグを整理</button>':'')+'</div><div class="chips" id="f-tags" style="margin-top:0"></div><div class="hint" id="f-taghint" hidden>消したいタグを押し、もう一度押すと削除します。登録済みの名前からも外れます。</div>'+
+    '<div class="field"><div class="lblrow"><span class="lbl">タグ（いくつでも）</span>'+(auth.role==="owner"?'<button type="button" class="linkbtn" id="f-tagmng">タグを整理</button>':'')+'</div><div class="chips" id="f-tags" style="margin-top:0"></div><div class="hint" id="f-taghint" hidden>直したいタグを押すと、名前の変更と削除ができます。登録済みの名前にもまとめて反映されます。</div>'+
+      '<div class="tagedit" id="f-tagedit" hidden><div class="addtag"><input type="text" id="f-tagname" maxlength="30" aria-label="タグの新しい名前"><button type="button" class="btn" id="f-tagren">名前を変える</button></div><div class="tagedit-foot"><span class="hint" id="f-tagcnt"></span><button type="button" class="btn danger" id="f-tagdel">削除</button></div></div>'+
       '<div class="addtag"><input type="text" id="f-newtag" placeholder="新しいタグ（例：月の名前）" aria-label="新しいタグ"><button type="button" class="btn" id="f-addtag">追加</button></div></div>'+
     '<div class="field"><label for="f-kn">感想メモ（'+esc(byName(auth.role))+'）</label><textarea id="f-kn" placeholder="字の意味、読みの面白さ、どこが素敵だと思ったかなど">'+esc(item?noteOf(item,auth.role):"")+'</textarea></div>'+
     '<div class="field"><label for="f-src">出会った所</label><input type="text" id="f-src" placeholder="小説の登場人物、ニュース、史料 など" value="'+esc(it.source)+'"></div>'+
@@ -485,23 +489,41 @@ function openForm(item){
   const drawRead=()=>{s.querySelectorAll("#f-read button").forEach(b=>b.classList.toggle("on",+b.dataset.n<=readability));$("#f-readlab").textContent=RLAB[readability]};
   s.querySelectorAll("#f-read button").forEach(b=>b.onclick=()=>{readability=(+b.dataset.n===readability)?0:+b.dataset.n;drawRead()});drawRead();
   s.querySelectorAll("#f-g button").forEach(b=>b.onclick=()=>{gender=b.dataset.fg;s.querySelectorAll("#f-g button").forEach(x=>x.setAttribute("aria-pressed",x===b))});
-  let manage=false,armed=null;
+  let manage=false,sel=null,armed=false;
   const tagCount=t=>state.items.filter(x=>(x.tags||[]).includes(t)).length;
   const drawTags=()=>{const all=[...new Set([...allTags(),...tags])];
     if(manage){
-      $("#f-tags").innerHTML=all.map(t=>'<button type="button" class="chip del'+(armed===t?' armed':'')+'" data-t="'+esc(t)+'">'+(armed===t?'「'+esc(t)+'」を削除（'+tagCount(t)+'件から外す）':esc(t)+'<span class="x">×</span>')+'</button>').join("");
-      s.querySelectorAll("#f-tags .chip").forEach(b=>b.onclick=async()=>{const t=b.dataset.t;
-        if(armed!==t){armed=t;drawTags();return}
-        b.disabled=true;
-        try{const j=await api({action:"deleteTag",key:auth.key,tag:t});
-          state.items.forEach(x=>{if((x.tags||[]).includes(t))x.tags=x.tags.filter(y=>y!==t)});
-          state.hiddenTags=j.hiddenTags||state.hiddenTags;if(state.tag===t)state.tag=null;
-          tags=tags.filter(x=>x!==t);armed=null;drawTags();render();toast("タグ「"+t+"」を削除しました")}
-        catch(e){b.disabled=false;toast(e.code==="forbidden"?"タグの削除はぬぬまるだけができます":"削除できませんでした。少し待ってもう一度試してください")}})
+      $("#f-tags").innerHTML=all.map(t=>'<button type="button" class="chip del" data-t="'+esc(t)+'" aria-pressed="'+(sel===t)+'">'+esc(t)+'</button>').join("");
+      s.querySelectorAll("#f-tags .chip").forEach(b=>b.onclick=()=>{sel=sel===b.dataset.t?null:b.dataset.t;armed=false;drawTags();if(sel){$("#f-tagname").value=sel}});
+      $("#f-tagedit").hidden=!sel;
+      if(sel){$("#f-tagcnt").textContent=tagCount(sel)+"件に付いています";$("#f-tagdel").textContent=armed?"もう一度押すと削除":"削除"}
     }else{
+      $("#f-tagedit").hidden=true;
       $("#f-tags").innerHTML=all.map(t=>'<button type="button" class="chip" data-t="'+esc(t)+'" aria-pressed="'+tags.includes(t)+'">'+esc(t)+'</button>').join("");
       s.querySelectorAll("#f-tags .chip").forEach(b=>b.onclick=()=>{const t=b.dataset.t;tags=tags.includes(t)?tags.filter(x=>x!==t):[...tags,t];drawTags()})}};
-  const mng=$("#f-tagmng");if(mng)mng.onclick=()=>{manage=!manage;armed=null;mng.textContent=manage?"整理を終わる":"タグを整理";$("#f-taghint").hidden=!manage;drawTags()};
+  const tagErr=e=>toast(e.code==="forbidden"?"タグの整理はぬぬまるだけができます":"保存できませんでした。少し待ってもう一度試してください");
+  const renameTag=async()=>{const from=sel,to=$("#f-tagname").value.trim().replace(/\s+/g," ");const b=$("#f-tagren");
+    if(!from)return;if(!to){toast("新しい名前を入れてください");return}if(to===from)return;
+    const merge=allTags().includes(to);b.disabled=true;
+    try{const j=await api({action:"renameTag",key:auth.key,from,to});
+      state.items.forEach(x=>{if((x.tags||[]).includes(from))x.tags=[...new Set(x.tags.map(y=>y===from?to:y))]});
+      state.hiddenTags=j.hiddenTags||state.hiddenTags;state.extraTags=j.extraTags||state.extraTags;
+      if(state.tag===from)state.tag=to;
+      if(tags.includes(from))tags=[...new Set(tags.map(y=>y===from?to:y))];
+      sel=to;armed=false;drawTags();render();toast(merge?"「"+from+"」を「"+to+"」にまとめました":"「"+from+"」を「"+to+"」に変えました")}
+    catch(e){tagErr(e)}finally{b.disabled=false}};
+  const delTag=async()=>{const t=sel;const b=$("#f-tagdel");if(!t)return;
+    if(!armed){armed=true;drawTags();return}
+    b.disabled=true;
+    try{const j=await api({action:"deleteTag",key:auth.key,tag:t});
+      state.items.forEach(x=>{if((x.tags||[]).includes(t))x.tags=x.tags.filter(y=>y!==t)});
+      state.hiddenTags=j.hiddenTags||state.hiddenTags;state.extraTags=j.extraTags||state.extraTags;if(state.tag===t)state.tag=null;
+      tags=tags.filter(x=>x!==t);sel=null;armed=false;drawTags();render();toast("タグ「"+t+"」を削除しました")}
+    catch(e){tagErr(e)}finally{b.disabled=false}};
+  const mng=$("#f-tagmng");
+  if(mng){mng.onclick=()=>{manage=!manage;sel=null;armed=false;mng.textContent=manage?"整理を終わる":"タグを整理";$("#f-taghint").hidden=!manage;drawTags()};
+    $("#f-tagren").onclick=renameTag;$("#f-tagdel").onclick=delTag;
+    $("#f-tagname").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();renameTag()}})}
   drawTags();
   const addTag=()=>{const v=$("#f-newtag").value.trim();if(v&&!tags.includes(v))tags.push(v);$("#f-newtag").value="";drawTags()};
   $("#f-addtag").onclick=addTag;
